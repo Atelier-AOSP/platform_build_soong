@@ -105,5 +105,55 @@ class TestMergeSysconfig(unittest.TestCase):
             merge_sysconfigs(out_path, [path1])
         self.assertEqual(cm.exception.code, 1)
 
+    def test_merge_dedups_same_package(self):
+        xml1 = """<?xml version="1.0" encoding="utf-8"?>
+<config>
+    <install-in-user-type package="com.android.foo">
+        <install-in user-type="FULL" />
+        <install-in user-type="SYSTEM" />
+    </install-in-user-type>
+    <install-in-user-type package="com.android.foo">
+        <install-in user-type="FULL" />
+    </install-in-user-type>
+</config>
+"""
+        xml2 = """<?xml version="1.0" encoding="utf-8"?>
+<config>
+    <install-in-user-type package="com.android.foo">
+        <install-in user-type="FULL" />
+        <do-not-install-in user-type="android.os.usertype.profile.CLONE" />
+    </install-in-user-type>
+</config>
+"""
+        path1 = self.create_temp_file(xml1)
+        path2 = self.create_temp_file(xml2)
+        out_path = os.path.join(self.test_dir.name, "merged.xml")
+
+        merge_sysconfigs(out_path, [path1, path2])
+
+        root = ET.parse(out_path).getroot()
+        entries = [child for child in root if child.tag == "install-in-user-type"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(
+            [(child.tag, child.attrib["user-type"]) for child in entries[0]],
+            [("install-in", "FULL"),
+             ("install-in", "SYSTEM"),
+             ("do-not-install-in", "android.os.usertype.profile.CLONE")])
+
+    def test_merge_dedups_identical_other_elements(self):
+        xml1 = """<?xml version="1.0" encoding="utf-8"?>
+<config>
+    <hidden-api-whitelisted-app package="com.android.foo" />
+</config>
+"""
+        path1 = self.create_temp_file(xml1)
+        path2 = self.create_temp_file(xml1)
+        out_path = os.path.join(self.test_dir.name, "merged.xml")
+
+        merge_sysconfigs(out_path, [path1, path2])
+
+        root = ET.parse(out_path).getroot()
+        self.assertEqual([child.tag for child in root], ["hidden-api-whitelisted-app"])
+
 if __name__ == '__main__':
     unittest.main()

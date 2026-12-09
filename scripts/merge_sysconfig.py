@@ -18,6 +18,59 @@ import xml.etree.ElementTree as ET
 
 import argparse
 
+INSTALL_IN_USER_TYPE = 'install-in-user-type'
+
+
+def _canonical_key(element):
+    """Returns a hashable key that is equal for semantically identical elements."""
+    return (
+        element.tag,
+        tuple(sorted(element.attrib.items())),
+        (element.text or '').strip(),
+        tuple(_canonical_key(child) for child in element),
+    )
+
+
+def _merge_children(target, source):
+    """Appends the children of source that target doesn't already have."""
+    seen = {_canonical_key(child) for child in target}
+    for child in source:
+        key = _canonical_key(child)
+        if key not in seen:
+            seen.add(key)
+            target.append(child)
+
+
+def _dedup(elements):
+    """Deduplicates top-level elements.
+
+    SystemConfig unions the install-in and do-not-install-in user types of every
+    install-in-user-type entry for a package, so entries for the same package are
+    folded into the first one without changing behavior. Other elements are only
+    dropped when they're exact duplicates.
+    """
+    result = []
+    by_package = {}
+    seen = set()
+    for element in elements:
+        package = element.get('package')
+        if element.tag == INSTALL_IN_USER_TYPE and package:
+            key = tuple(sorted(element.attrib.items()))
+            if key in by_package:
+                _merge_children(by_package[key], element)
+                continue
+            merged = ET.Element(element.tag, element.attrib)
+            _merge_children(merged, element)
+            by_package[key] = merged
+            result.append(merged)
+        else:
+            key = _canonical_key(element)
+            if key not in seen:
+                seen.add(key)
+                result.append(element)
+    return result
+
+
 def merge_sysconfigs(output_path, input_paths):
     root = ET.Element('config')
 
@@ -37,6 +90,8 @@ def merge_sysconfigs(output_path, input_paths):
         except Exception as e:
             print(f"Error parsing {path}: {e}", file=sys.stderr)
             sys.exit(1)
+
+    root[:] = _dedup(list(root))
 
     # Try to indent for readability (Python 3.9+)
     try:
